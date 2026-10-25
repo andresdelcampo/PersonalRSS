@@ -32,6 +32,7 @@ public sealed class FeedImportServiceTests
     private sealed class FakeRepository(IEnumerable<FeedSource> feeds) : IFeedRepository
     {
         public List<FeedSource> Feeds { get; } = [.. feeds];
+        public Task<IReadOnlyList<FeedQualitySummary>> GetFeedQualityAsync(DateTimeOffset? receivedSince, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<FeedSource>> GetFeedsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<FeedSource>>(Feeds);
         public Task AddFeedsAsync(IEnumerable<FeedSource> additions, CancellationToken cancellationToken = default) { Feeds.AddRange(additions); return Task.CompletedTask; }
         public Task AddFeedAsync(FeedSource feed, CancellationToken cancellationToken = default) { Feeds.Add(feed); return Task.CompletedTask; }

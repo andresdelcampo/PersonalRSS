@@ -4,6 +4,7 @@ namespace PersonalRSS.Application;
 
 public interface IFeedRepository
 {
+    Task<IReadOnlyList<FeedQualitySummary>> GetFeedQualityAsync(DateTimeOffset? receivedSince, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<FeedSource>> GetFeedsAsync(CancellationToken cancellationToken = default);
     Task<FeedSource?> GetFeedAsync(Guid id, CancellationToken cancellationToken = default);
     Task<FeedSource?> GetFeedBySlugAsync(string slug, CancellationToken cancellationToken = default);
@@ -49,6 +50,11 @@ public interface IBatchScoringProvider : IScoringProvider { Task<IReadOnlyList<S
 public interface IFilteredFeedRenderer { string Render(FeedSource source, IReadOnlyList<Article> articles, Uri publicFeedUri); }
 public interface ISubscriptionListParser { Task<IReadOnlyList<SubscriptionCandidate>> ParseAsync(Stream content, CancellationToken cancellationToken = default); }
 public sealed record SubscriptionCandidate(string Name, string Url, string? Folder);
+public sealed record FeedQualitySummary(Guid Id, string Name, string Slug, int High, int Maybe, int Filtered, int Rated, DateTimeOffset? LastPostDate)
+{
+    public int Total => High + Maybe + Filtered;
+    public double? HighShare => Total == 0 ? null : (double)High / Total;
+}
 public sealed record FeedImportIssue(string? Name, string? Url, string Reason);
 public sealed record FeedImportResult(int Added, int Skipped, int Invalid, IReadOnlyList<FeedImportIssue> Issues);
 public sealed record RefreshResult(Guid FeedId, int Fetched, int Stored, int NewPosts, string ScoringProvider);

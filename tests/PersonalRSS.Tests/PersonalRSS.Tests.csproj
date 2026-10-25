@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PersonalRSS.Core\PersonalRSS.Core.csproj" />
     <ProjectReference Include="..\..\src\PersonalRSS.Infrastructure\PersonalRSS.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\PersonalRSS.Web\PersonalRSS.Web.csproj" />
   </ItemGroup>
 
 </Project>

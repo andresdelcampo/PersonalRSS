@@ -6,6 +6,32 @@ namespace PersonalRSS.Infrastructure;
 
 public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext> contextFactory) : IFeedRepository
 {
+    public async Task<IReadOnlyList<FeedQualitySummary>> GetFeedQualityAsync(DateTimeOffset? receivedSince, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var feeds = await db.Feeds.AsNoTracking().OrderBy(x => x.Name).ToListAsync(cancellationToken);
+        // Project only classification fields; do not load article bodies or apply reader limits/read state.
+        var articles = await db.Articles.AsNoTracking()
+            .Select(x => new { x.Id, x.FeedSourceId, x.IngestedAt, x.PublishedAt, x.AutomaticScore, x.AutomaticConfidence })
+            .ToListAsync(cancellationToken);
+        var feedback = (await db.Feedback.AsNoTracking().ToListAsync(cancellationToken))
+            .GroupBy(x => x.ArticleId).ToDictionary(g => g.Key, g => (FeedbackKind?)g.OrderByDescending(x => x.CreatedAt).First().Kind);
+        var lastPostDates = articles.GroupBy(x => x.FeedSourceId)
+            .ToDictionary(g => g.Key, g => (DateTimeOffset?)g.Max(x => x.PublishedAt));
+        var counts = articles.Where(x => receivedSince is null || x.IngestedAt >= receivedSince.Value)
+            .GroupBy(x => x.FeedSourceId).ToDictionary(g => g.Key, g =>
+            {
+                var bands = g.Select(x => RelevanceBands.Classify(x.AutomaticScore, x.AutomaticConfidence, feedback.GetValueOrDefault(x.Id))).ToArray();
+                return (High: bands.Count(x => x == RelevanceBand.High), Maybe: bands.Count(x => x == RelevanceBand.Maybe),
+                    Filtered: bands.Count(x => x == RelevanceBand.Filtered), Rated: g.Count(x => feedback.ContainsKey(x.Id)));
+            });
+        return feeds.Select(feed =>
+        {
+            var count = counts.GetValueOrDefault(feed.Id);
+            return new FeedQualitySummary(feed.Id, feed.Name, feed.Slug, count.High, count.Maybe, count.Filtered, count.Rated, lastPostDates.GetValueOrDefault(feed.Id));
+        }).ToArray();
+    }
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);

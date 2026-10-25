@@ -4,24 +4,38 @@
 
 <p align="center"><strong>Your feeds, quietly filtered.</strong></p>
 
-PersonalRSS is a private, self-hosted feed reader that learns which stories matter to you. It brings RSS and Atom subscriptions into one calm reading view, scores new posts using an explainable local model, and lets you filter out the noise without sending your reading history to an AI service.
+PersonalRSS brings your RSS and Atom feeds into one private reader, learns what matters to you, and helps you decide which subscriptions are worth keeping. Spend your reading time on useful stories, keep uncertain posts within reach, and see which feeds consistently deliver content you want.
 
-It can also publish each filtered feed as a standard RSS URL, so you can keep using an existing reader such as The Old Reader.
+Read one feed or bring them all together. Choose comfortable **Reading** cards, an **Expanded** view with full feed content open, compact **Scan** rows, or an image-led **Gallery**. Your reading style can change without losing your place or your feedback controls.
 
 <p align="center">
   <img src="docs/personalrss-reading-view.png" alt="PersonalRSS reading view with the private subscription list blurred" width="1100">
 </p>
 
-## What you can do
+## Find the stories that matter
 
-- Add feeds individually or import an OPML subscription export.
-- Read inside PersonalRSS using comfortable **Reading**, always-open **Expanded**, compact **Scan**, or image-led **Gallery** layouts.
-- Choose **Interested** or **Not interested** to teach the local preference model. **Always this topic** and **Never this topic** create exact, editable rules that keep matching posts High or Filtered.
-- Browse confidence-aware **High**, **Maybe**, and **Filtered** views that follow you between feeds; a page reload or **Refresh all feeds** returns to High.
+Choose **Interested** or **Not interested** as you read, and PersonalRSS learns from your choices. **High** brings confidently relevant posts to the front, **Maybe** holds stories that need more evidence, and **Filtered** keeps unwanted content available for inspection and correction. **Always this topic** and **Never this topic** let you set exact, editable rules for subjects you already know you want or want to avoid.
+
+The preference model runs locally, explains its decisions, and needs no account, API key, or cloud AI service. An optional local LM Studio model can provide a semantic second opinion.
+
+## See which feeds earn their place
+
+Open **Manage → Feed quality** whenever you want to review your subscriptions. Compare useful, uncertain, and unwanted content with visual breakdowns, counts, and percentages. Sort by High or Filtered share, useful-post volume, total volume, or feed name, over the last 30 days, 90 days, or all stored posts.
+
+Both read and unread posts count, using their current classifications and your rating overrides. The **You rated** column shows how many posts you rated yourself; **Last post date** shows the latest publication date stored for each feed, even when it falls outside the selected period. Maybe stays separate from unwanted content, and empty feeds show no percentage rather than a misleading quality score.
+
+<p align="center">
+  <img src="docs/feed-quality.png" alt="PersonalRSS Feed quality window comparing content classifications, percentages, ratings, and last post dates, with feed names blurred" width="1100">
+</p>
+
+## Keep your feeds under your control
+
+- Add subscriptions individually or import an OPML export; rename or remove feeds under **Manage**.
+- Configure exact always-included and avoided topics, and edit or remove those rules as your interests change.
 - Keep unread state under your control, with optional mark-as-read-on-scroll and explicit per-post or visible-post actions.
 - Expand the full content supplied by a feed without leaving the page.
-- Subscribe to PersonalRSS's filtered RSS output from another feed reader.
-- Optionally ask a local LM Studio model for a conservative semantic second opinion; PersonalRSS still works normally when it is off.
+- Publish filtered feeds as standard RSS URLs to keep using another reader, such as The Old Reader.
+- On Windows, choose whether PersonalRSS starts at sign-in and restarts automatically if it exits.
 
 ## How the filtering works
 
@@ -66,6 +80,20 @@ The logistic model uses the same explainable features with regularization and cl
 
 OPML imports preserve feed titles, accept nested folder exports, and are safe to repeat. Existing and repeated feed URLs are skipped rather than duplicated. Folder names are parsed for forward compatibility but are not stored in the current schema.
 
+## Keep PersonalRSS available on Windows
+
+Double-click `Start-PersonalRSS.cmd` to start the published app and open the website. It reuses a running instance and does not rebuild the project. Deploy once first if there is no published build.
+
+Under **Manage → Startup**, choose **Start when I sign in** and **Restart automatically if it exits**, then save. These controls configure a Windows scheduled task for your own account, without an administrator account or stored password. The task runs only while you are signed in, has no execution time limit, and can also start on demand when sign-in startup is off. A hidden supervisor restarts an exited app after five seconds when recovery is enabled. Turning recovery off leaves the current app running, but prevents subsequent automatic restarts. This does not wake a sleeping computer or run before sign-in.
+
+Startup controls are available from the local Windows interface only. Other hosts should use their own process manager (the Docker configuration already uses `restart: unless-stopped`). Logs from the five most recent launches and the latest supervisor event are kept under `src/PersonalRSS.Web/data/hosting`; they are excluded from Git along with your database. Existing subscription, feedback, and reading data stays in the same location.
+
+For initial setup from PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Startup-PersonalRSS.ps1 -Action Configure -StartAtSignIn true -RestartOnFailure true
+```
+
 ## Replace the live Windows instance
 
 Double-click `Deploy-PersonalRSS.cmd`, or run the checked-in deployment script from a normal Windows PowerShell session with outbound network access:
@@ -74,9 +102,9 @@ Double-click `Deploy-PersonalRSS.cmd`, or run the checked-in deployment script f
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Restart-PersonalRSS.ps1
 ```
 
-The script checks outbound HTTPS before touching the current process, publishes Release files to staging, verifies that the listener on `127.0.0.1:5187` is the expected PersonalRSS executable, replaces that process, waits for `/health`, and refreshes every configured feed. It reports success only when every refresh succeeds and no feed retains a `lastError`.
+The script checks outbound HTTPS before touching the current process, publishes Release files to staging, verifies that the listener on `127.0.0.1:5187` is the expected PersonalRSS executable, replaces that process, waits for `/health`, and refreshes every configured feed. When startup is installed, deployment pauses supervision while replacing files and resumes it for the replacement or rollback. Failed feed refreshes are retried and reported as warnings. Deployment succeeds as long as the replacement app remains healthy; individual feed errors do not stop it or trigger rollback.
 
-Do not launch the live instance from a restricted or sandboxed process. Such an instance can return `200` from `/health` while every feed refresh fails with Windows socket error `10013`. When Codex performs the replacement, the restart command must therefore be approved to run outside its workspace sandbox. A successful deployment requires both the health check and the all-feed refresh verification; `/health` alone is not sufficient.
+Do not launch the live instance from a restricted or sandboxed process. Such an instance can return `200` from `/health` while every feed refresh fails with Windows socket error `10013`. When Codex performs the replacement, the restart command must therefore be approved to run outside its workspace sandbox. Build, startup, health, and listener verification failures still fail deployment and restore the previous instance when available.
 
 ## Docker
 
@@ -104,6 +132,7 @@ Dependency direction: `Web -> Infrastructure -> Application -> Core`.
 | `GET` | `/preview/{slug}` | Readable article cards and feedback controls |
 | `GET` | `/health` | Health check |
 | `GET` / `POST` | `/api/feeds` | List or add sources |
+| `GET` | `/api/feeds/quality?days=30` | Compare current classifications for posts received in 30 or 90 days, or all stored posts with `days=0`; includes each feed's latest stored publication date across all periods |
 | `PUT` | `/api/feeds/{id}` | Rename a source without changing its stable RSS URL |
 | `DELETE` | `/api/feeds/{id}` | Remove a source and its stored articles and feedback |
 | `POST` | `/api/feeds/import/opml` | Upload an OPML subscription list |
@@ -118,6 +147,7 @@ Dependency direction: `Web -> Infrastructure -> Application -> Core`.
 | `GET` / `POST` | `/api/preferences/preferred-topics` | List or add explicit always-included topic rules |
 | `PUT` / `DELETE` | `/api/preferences/preferred-topics/{id}` | Rename or remove an always-included topic rule |
 | `GET` / `PUT` | `/api/preferences/local-ai` | Read or save optional LM Studio settings |
+| `GET` / `PUT` | `/api/preferences/startup` | Read or configure this Windows user's startup and recovery task from the local UI |
 | `POST` | `/api/preferences/local-ai/server/start` | Start the loopback LM Studio server through `lms` |
 | `POST` | `/api/preferences/local-ai/server/stop` | Stop the LM Studio server through `lms` |
 | `POST` | `/api/preferences/local-ai/test` | Validate the selected model and response contract |

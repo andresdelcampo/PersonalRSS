@@ -2,9 +2,11 @@ using System.Text.RegularExpressions;
 using PersonalRSS.Application;
 using PersonalRSS.Core;
 using PersonalRSS.Infrastructure;
+using PersonalRSS.Web;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddProblemDetails();
+builder.Services.AddSingleton<StartupControlService>();
 builder.Services.AddPersonalRssInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<LocalAiAutomationService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<LocalAiAutomationService>());
@@ -30,6 +32,24 @@ app.MapGet("/preview/{slug}", () => Results.Content(PreviewPage.Html, "text/html
 app.MapGet("/favicon.svg", () => Results.Content(Branding.FaviconSvg, "image/svg+xml"));
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "PersonalRSS" }));
 var api = app.MapGroup("/api");
+api.MapGet("/feeds/quality", async (int? days, IFeedRepository repository, CancellationToken ct) =>
+{
+    if (days is not (null or 0 or 30 or 90)) return Results.BadRequest(new { error = "Choose 30, 90, or 0 (all stored posts) days." });
+    var since = days is null or 0 ? (DateTimeOffset?)null : DateTimeOffset.UtcNow.AddDays(-days.Value);
+    return Results.Ok(await repository.GetFeedQualityAsync(since, ct));
+});
+api.MapGet("/preferences/startup", async (HttpRequest request, StartupControlService control, CancellationToken ct) =>
+{
+    if (!StartupControlService.IsLocalRequest(request, false)) return Results.Json(new { error = "Open PersonalRSS on this computer to manage startup." }, statusCode: 403);
+    try { return Results.Ok(await control.RunAsync(null, ct)); }
+    catch (InvalidOperationException exception) { return Results.BadRequest(new { error = exception.Message }); }
+});
+api.MapPut("/preferences/startup", async (HttpRequest request, StartupSettings settings, StartupControlService control, CancellationToken ct) =>
+{
+    if (!StartupControlService.IsLocalRequest(request, true)) return Results.Json(new { error = "Startup changes must come from the local PersonalRSS interface." }, statusCode: 403);
+    try { return Results.Ok(await control.RunAsync(settings, ct)); }
+    catch (InvalidOperationException exception) { return Results.BadRequest(new { error = exception.Message }); }
+});
 api.MapGet("/feeds", async (IFeedRepository repository, CancellationToken ct) =>
 {
     var feeds = await repository.GetFeedsAsync(ct);
@@ -401,7 +421,7 @@ addEventListener('message',async event=>{if(event.origin!==location.origin)retur
 Promise.all([loadAndRefresh(true),loadPreferredTopics(),loadAvoidedTopics(),loadLocalAi(),resumeTopicRescore()]).catch(error=>{message.textContent=error.message;console.error(error)});
 setInterval(()=>loadLocalAi().catch(()=>{}),5000);
 </script></body></html>
-""".Replace("</head>", Theme.Style + "</head>");
+""".Replace("</head>", Theme.Style + "</head>").Replace("</body>", StartupPanel.Html + FeedQualityPanel.Html + "</body>");
 }
 
 internal static class PreviewPage

@@ -26,6 +26,17 @@ $stdoutLog = Join-Path $temporaryRoot 'personalrss-live.out.log'
 $stderrLog = Join-Path $temporaryRoot 'personalrss-live.err.log'
 $replacement = $null
 $stoppedExistingInstance = $false
+$managedHosting = $false
+. (Join-Path $PSScriptRoot 'PersonalRSS-Hosting.ps1')
+Initialize-PRssHosting $webRoot $Port
+
+function Start-Replacement {
+    if ($managedHosting) {
+        & (Join-Path $PSScriptRoot 'Startup-PersonalRSS.ps1') -Action Start -WebRoot $webRoot -Port $Port | Out-Host
+        return Get-PRssListener
+    }
+    Start-Process -FilePath $executablePath -ArgumentList '--urls', $baseUri -WorkingDirectory $webRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+}
 
 function Assert-TemporaryPath([string]$Path) {
     $fullPath = [System.IO.Path]::GetFullPath($Path)
@@ -74,18 +85,26 @@ try {
     & dotnet publish $projectPath --configuration Release --no-restore --output $stagingPublishDirectory "-p:OutputPath=$stagingBuildDirectory"
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
 
+    $hostingTask = Get-PRssTask
+    Assert-PRssTask $hostingTask
+    $managedHosting = $null -ne $hostingTask
     $listenerProcessId = Get-ListenerProcessId
     if ($null -ne $listenerProcessId) {
         $listener = Get-Process -Id $listenerProcessId -ErrorAction Stop
         if ([System.IO.Path]::GetFullPath($listener.Path) -ne [System.IO.Path]::GetFullPath($executablePath)) {
             throw "Port $Port belongs to unexpected process $listenerProcessId at $($listener.Path)."
         }
-        if (Test-Path -LiteralPath $releaseDirectory) {
-            Copy-Item -LiteralPath $releaseDirectory -Destination $backupDirectory -Recurse
-        }
+    }
+    if (($null -ne $listenerProcessId -or $managedHosting) -and (Test-Path -LiteralPath $releaseDirectory)) {
+        Copy-Item -LiteralPath $releaseDirectory -Destination $backupDirectory -Recurse
+        $stoppedExistingInstance = $true
+    }
+    if ($managedHosting) {
+        & (Join-Path $PSScriptRoot 'Startup-PersonalRSS.ps1') -Action Pause -WebRoot $webRoot -Port $Port
+    }
+    if ($null -ne $listenerProcessId -and $null -ne (Get-Process -Id $listenerProcessId -ErrorAction SilentlyContinue)) {
         Write-Host "Stopping verified PersonalRSS PID $listenerProcessId..."
         Stop-Process -Id $listenerProcessId -Force
-        $stoppedExistingInstance = $true
         $stopDeadline = (Get-Date).AddSeconds(30)
         do {
             $remainingProcess = Get-Process -Id $listenerProcessId -ErrorAction SilentlyContinue
@@ -99,7 +118,7 @@ try {
 
     New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null
     Copy-Item -Path (Join-Path $stagingPublishDirectory '*') -Destination $releaseDirectory -Recurse -Force
-    $replacement = Start-Process -FilePath $executablePath -ArgumentList '--urls', $baseUri -WorkingDirectory $webRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+    $replacement = Start-Replacement
     Wait-ForHealth
 
     $liveListenerProcessId = Get-ListenerProcessId
@@ -139,14 +158,27 @@ try {
         Start-Sleep -Seconds 2
     }
     $finalErrors = @((((Invoke-WebRequest -Uri "$baseUri/api/feeds" -UseBasicParsing).Content | ConvertFrom-Json)) | Where-Object LastError)
-    if ($finalErrors.Count -gt 0) {
-        throw "Live verification failed after retry and stabilization: $($finalErrors.Count) feeds retain lastError ($($finalErrors.Name -join ', '))."
+
+    Wait-ForHealth
+    $liveListenerProcessId = Get-ListenerProcessId
+    if ($liveListenerProcessId -ne $replacement.Id) {
+        throw "Healthy response did not come from replacement PID $($replacement.Id); listener PID is $liveListenerProcessId."
     }
 
-    Write-Host "PersonalRSS PID $($replacement.Id) is healthy at $baseUri; all $($feeds.Count) feeds refreshed successfully."
+    if ($finalErrors.Count -gt 0) {
+        Write-Warning "Feed refresh finished with errors after retry: $($finalErrors.Count) feeds retain lastError ($($finalErrors.Name -join ', ')). PersonalRSS will keep running; feed errors do not fail deployment."
+        Write-Host "PersonalRSS PID $($replacement.Id) is healthy at $baseUri; deployment completed with feed refresh warnings."
+    }
+    else {
+        Write-Host "PersonalRSS PID $($replacement.Id) is healthy at $baseUri; all $($feeds.Count) feeds refreshed successfully."
+    }
 }
 catch {
     $deploymentFailure = $_
+    if ($managedHosting) {
+        try { & (Join-Path $PSScriptRoot 'Startup-PersonalRSS.ps1') -Action Pause -WebRoot $webRoot -Port $Port }
+        catch { Write-Warning "Could not pause supervision for rollback: $($_.Exception.Message)" }
+    }
     if ($null -ne $replacement -and -not $replacement.HasExited) {
         Stop-Process -Id $replacement.Id -Force -ErrorAction SilentlyContinue
     }
@@ -154,13 +186,17 @@ catch {
         Write-Warning 'Deployment failed after stopping the previous instance. Restoring its Release files.'
         Copy-Item -Path (Join-Path $backupDirectory '*') -Destination $releaseDirectory -Recurse -Force
         try {
-            $rollback = Start-Process -FilePath $executablePath -ArgumentList '--urls', $baseUri -WorkingDirectory $webRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+            $rollback = Start-Replacement
             Wait-ForHealth
             Write-Warning "Restored the previous Release instance as PID $($rollback.Id)."
         }
         catch {
             Write-Warning "The previous files were restored, but the rollback instance did not become healthy: $($_.Exception.Message)"
         }
+    }
+    elseif ($managedHosting) {
+        try { Start-Replacement | Out-Null }
+        catch { Write-Warning "Could not resume PersonalRSS supervision: $($_.Exception.Message)" }
     }
     throw $deploymentFailure
 }

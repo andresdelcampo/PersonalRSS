@@ -8,6 +8,52 @@ namespace PersonalRSS.Tests;
 public sealed class SqliteFeedRepositoryTests
 {
     [Fact]
+    public async Task Feed_quality_counts_all_read_states_uses_current_bands_and_includes_empty_feeds()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<PersonalRssDbContext>().UseSqlite(connection).Options;
+        var repository = new SqliteFeedRepository(new TestContextFactory(options));
+        await repository.InitializeAsync();
+        var feed = new FeedSource { Name = "Mixed", Slug = "mixed", Url = "https://example.test/rss" };
+        var empty = new FeedSource { Name = "Empty", Slug = "empty", Url = "https://example.test/empty" };
+        await repository.AddFeedsAsync([feed, empty]);
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-30);
+        var articles = Enumerable.Range(0, 6).Select(i => new Article
+        {
+            Id = Guid.NewGuid(), FeedSourceId = feed.Id, ExternalId = i.ToString(), Title = "Article", Link = "https://example.test/post",
+            PublishedAt = cutoff.AddYears(-1), IngestedAt = cutoff.AddDays(1),
+            AutomaticScore = i == 1 ? 0.1 : 0.9, AutomaticConfidence = i == 2 ? 0.1 : 0.9,
+            ReadAt = i % 2 == 0 ? DateTimeOffset.UtcNow : null
+        }).ToArray();
+        articles[5].IngestedAt = cutoff.AddTicks(-1);
+        articles[5].PublishedAt = cutoff.AddDays(-1);
+        articles[4].IngestedAt = cutoff;
+        await using (var db = new PersonalRssDbContext(options))
+        {
+            db.Articles.AddRange(articles);
+            // Explicit feedback overrides even a confident automatic prediction.
+            db.Feedback.Add(new ArticleFeedback { ArticleId = articles[3].Id, Kind = FeedbackKind.NotInterested });
+            db.Feedback.Add(new ArticleFeedback { ArticleId = articles[4].Id, Kind = FeedbackKind.VeryInterested });
+            await db.SaveChangesAsync();
+        }
+        var result = await repository.GetFeedQualityAsync(cutoff);
+        var mixed = Assert.Single(result.Where(x => x.Id == feed.Id));
+        Assert.Equal((2, 1, 2, 2, 5), (mixed.High, mixed.Maybe, mixed.Filtered, mixed.Rated, mixed.Total));
+        Assert.Equal(0.4, mixed.HighShare);
+        Assert.Equal(articles[5].PublishedAt, mixed.LastPostDate);
+        var noPosts = Assert.Single(result.Where(x => x.Id == empty.Id));
+        Assert.Equal(0, noPosts.Total);
+        Assert.Null(noPosts.HighShare);
+        Assert.Null(noPosts.LastPostDate);
+        Assert.Equal(6, (await repository.GetFeedQualityAsync(null)).Single(x => x.Id == feed.Id).Total);
+        // Viewing statistics must not alter read state or votes.
+        await using var verify = new PersonalRssDbContext(options);
+        Assert.Equal(3, await verify.Articles.CountAsync(x => x.ReadAt != null));
+        Assert.Equal(2, await verify.Feedback.CountAsync());
+    }
+
+    [Fact]
     public async Task Explicit_topic_rules_are_normalized_editable_mutually_exclusive_and_removable()
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"personalrss-topic-rules-test-{Guid.NewGuid():N}.db");
