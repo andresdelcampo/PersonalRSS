@@ -17,10 +17,7 @@ function Register-PRssHosting([bool]$AtSignIn, [bool]$Recovery) {
     $existing = Get-PRssTask
     Assert-PRssTask $existing
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $supervisor = Join-Path $PSScriptRoot 'Watch-PersonalRSS.ps1'
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$supervisor`" -WebRoot `"$script:PRssWebRoot`" -Port $Port"
-    $taskAction = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $script:PRssWebRoot
+    $taskAction = New-PRssTaskAction
     $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
     $settingsParameters = @{ ExecutionTimeLimit = [TimeSpan]::Zero; AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true; MultipleInstances = 'IgnoreNew'; StartWhenAvailable = $true }
     if ($Recovery) { $settingsParameters.RestartCount = 10; $settingsParameters.RestartInterval = New-TimeSpan -Minutes 1 }
@@ -43,6 +40,11 @@ function Start-PRssHosting {
     Assert-PRssTask $task
     # Check port ownership before starting/adopting a process or opening a browser.
     Get-PRssListener | Out-Null
+    $expectedAction = New-PRssTaskAction
+    if (-not (Test-PRssTaskAction $task $expectedAction)) {
+        Set-ScheduledTask -TaskName $script:PRssTaskName -TaskPath '\' -Action $expectedAction | Out-Null
+        $task = Get-PRssTask
+    }
     if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $script:PRssTaskName }
     $deadline = (Get-Date).AddSeconds(30)
     do {
@@ -75,6 +77,18 @@ switch ($Action) {
             while ((Get-PRssTask).State -eq 'Running') {
                 if ((Get-Date) -ge $deadline) { throw 'PersonalRSS supervisor did not pause.' }
                 Start-Sleep -Milliseconds 200
+            }
+            # The launcher stops first. Wait until the watcher releases ownership.
+            $mutex = New-Object Threading.Mutex($false, $script:PRssMutexName)
+            $paused = $false
+            try {
+                try { $paused = $mutex.WaitOne(15000) }
+                catch [Threading.AbandonedMutexException] { $paused = $true }
+                if (-not $paused) { throw 'PersonalRSS supervisor did not release its mutex.' }
+            }
+            finally {
+                if ($paused) { $mutex.ReleaseMutex() }
+                $mutex.Dispose()
             }
         }
     }

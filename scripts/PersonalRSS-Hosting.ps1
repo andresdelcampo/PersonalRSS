@@ -37,17 +37,33 @@ function Get-PRssTask {
     Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $script:PRssTaskName -and $_.TaskPath -eq '\' } | Select-Object -First 1
 }
 
+function New-PRssTaskAction([switch]$Legacy) {
+    $port = ([Uri]$script:PRssBaseUri).Port
+    if ($Legacy) {
+        $supervisor = Join-Path $PSScriptRoot 'Watch-PersonalRSS.ps1'
+        $executable = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$supervisor`" -WebRoot `"$script:PRssWebRoot`" -Port $port"
+    }
+    else {
+        $launcher = Join-Path $PSScriptRoot 'Launch-PersonalRSS.vbs'
+        $executable = Join-Path $env:SystemRoot 'System32\wscript.exe'
+        $arguments = "//B //NoLogo `"$launcher`" `"$script:PRssWebRoot`" $port"
+    }
+    New-ScheduledTaskAction -Execute $executable -Argument $arguments -WorkingDirectory $script:PRssWebRoot
+}
+
+function Test-PRssTaskAction($Task, $Expected) {
+    $action = @($Task.Actions)
+    return $action.Count -eq 1 -and $action[0].Arguments -eq $Expected.Arguments -and
+        $action[0].Execute -eq $Expected.Execute -and $action[0].WorkingDirectory -eq $Expected.WorkingDirectory
+}
+
 function Assert-PRssTask($Task) {
     if ($null -eq $Task) { return }
-    $expectedSupervisor = Join-Path $PSScriptRoot 'Watch-PersonalRSS.ps1'
-    $action = @($Task.Actions)
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $taskUser = $Task.Principal.UserId
     if ($taskUser -notlike 'S-1-*') { $taskUser = (New-Object Security.Principal.NTAccount($taskUser)).Translate([Security.Principal.SecurityIdentifier]).Value }
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $port = ([Uri]$script:PRssBaseUri).Port
-    $expectedArguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$expectedSupervisor`" -WebRoot `"$script:PRssWebRoot`" -Port $port"
-    if ($action.Count -ne 1 -or $action[0].Arguments -ne $expectedArguments -or $action[0].Execute -ne $powershell -or $action[0].WorkingDirectory -ne $script:PRssWebRoot -or $taskUser -ne $sid) {
+    if ($taskUser -ne $sid -or (-not (Test-PRssTaskAction $Task (New-PRssTaskAction)) -and -not (Test-PRssTaskAction $Task (New-PRssTaskAction -Legacy)))) {
         throw "The task $script:PRssTaskName does not belong to this PersonalRSS installation and user."
     }
 }
