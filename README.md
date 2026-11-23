@@ -164,3 +164,8 @@ Dependency direction: `Web -> Infrastructure -> Application -> Core`.
 - OPML folder names are not displayed yet; all imported feeds appear in one source list.
 - The required learner remains lightweight and lexical. Optional LM Studio review adds a guarded semantic second opinion without becoming a runtime dependency.
 - `EnsureCreated` simplifies first run. Add EF Core migrations before evolving important databases.
+
+
+## More projects
+
+For more of my projects, visit [Software Workshop](https://andresdelcampo.github.io/software-showcase/).
