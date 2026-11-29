@@ -55,7 +55,10 @@ public sealed class FeedImportServiceTests
         public Task<IReadOnlyList<FeedbackExample>> GetFeedbackExamplesAsync(Guid? excludingArticleId = null, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<FeedbackExample>>([]);
         public Task<IReadOnlyList<StoredArticleForScoring>> GetArticlesForRescoringAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<StoredArticleForScoring>>([]);
         public Task<int> UpdateAutomaticScoresAsync(IReadOnlyCollection<AutomaticScoreUpdate> updates, CancellationToken cancellationToken = default) => Task.FromResult(updates.Count);
-        public Task SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<PredictionCorrection?> SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default,
+            ReaderPrediction? displayedPrediction = null, string? topicPhrase = null) => Task.FromResult<PredictionCorrection?>(null);
+        public IAsyncEnumerable<PredictionCorrection> GetCorrectionsAsync(int? limit = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> AnnotateCorrectionAsync(Guid id, string? category, string? note, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task ClearFeedbackAsync(Guid articleId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<AvoidedTopicRule>> GetAvoidedTopicRulesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<AvoidedTopicRule>>([]);
         public Task<AvoidedTopicRule> AddAvoidedTopicRuleAsync(string phrase, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -69,6 +72,6 @@ public sealed class FeedImportServiceTests
         public Task<LocalAiSettings> SaveLocalAiSettingsAsync(bool enabled, string endpoint, string model, CancellationToken cancellationToken = default) => Task.FromResult(new LocalAiSettings { Enabled = enabled, Endpoint = endpoint, Model = model });
         public Task<IReadOnlyList<LocalAiReviewCandidate>> GetLocalAiReviewCandidatesAsync(int limit, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<LocalAiReviewCandidate>>([]);
         public Task ApplyLocalAiAssessmentAsync(LocalAiAssessment assessment, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<bool> InitializeAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
     }
 }

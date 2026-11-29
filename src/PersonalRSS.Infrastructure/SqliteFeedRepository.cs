@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using PersonalRSS.Application;
 using PersonalRSS.Core;
@@ -32,7 +33,7 @@ public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext>
         }).ToArray();
     }
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    public async Task<bool> InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         await db.Database.EnsureCreatedAsync(cancellationToken);
@@ -90,6 +91,16 @@ public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext>
                 );
                 """, cancellationToken);
             if (addedBaselineScore) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"BaselineScore\" = \"Score\";", cancellationToken);
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS PredictionCorrections (
+                    Id TEXT PRIMARY KEY NOT NULL, ArticleId TEXT NOT NULL REFERENCES Articles(Id) ON DELETE CASCADE,
+                    CreatedAt INTEGER NOT NULL, WithdrawnAt TEXT, Title TEXT NOT NULL, Link TEXT NOT NULL,
+                    Summary TEXT, FeedName TEXT NOT NULL, PredictedBand TEXT NOT NULL, AutomaticScore REAL NOT NULL,
+                    AutomaticConfidence REAL NOT NULL, AutomaticReason TEXT, ConfidenceReason TEXT, PreviousVote INTEGER,
+                    Vote INTEGER NOT NULL, TopicPhrase TEXT, Category TEXT, Note TEXT
+                );
+                CREATE INDEX IF NOT EXISTS IX_PredictionCorrections_ArticleId ON PredictionCorrections(ArticleId);
+                """, cancellationToken);
             if (addedBaselineReason) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"BaselineScoreReason\" = \"ScoreReason\";", cancellationToken);
             if (addedAutomaticScore) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"AutomaticScore\" = \"Score\";", cancellationToken);
             if (addedAutomaticReason) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"AutomaticScoreReason\" = \"ScoreReason\";", cancellationToken);
@@ -97,6 +108,11 @@ public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext>
             if (addedLocalReason) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"LocalAutomaticScoreReason\" = \"AutomaticScoreReason\";", cancellationToken);
             if (addedLocalConfidence) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"LocalAutomaticConfidence\" = \"AutomaticConfidence\";", cancellationToken);
             if (addedLocalConfidenceReason) await db.Database.ExecuteSqlRawAsync("UPDATE \"Articles\" SET \"LocalConfidenceReason\" = \"ConfidenceReason\";", cancellationToken);
+            var avoided = await db.AvoidedTopicRules.Where(rule => rule.Phrase.Contains("%") && !rule.NormalizedPhrase.Contains("%")).ToListAsync(cancellationToken);
+            foreach (var rule in avoided) rule.NormalizedPhrase = AvoidedTopicText.Normalize(rule.Phrase);
+            var preferred = await db.PreferredTopicRules.Where(rule => rule.Phrase.Contains("%") && !rule.NormalizedPhrase.Contains("%")).ToListAsync(cancellationToken);
+            foreach (var rule in preferred) rule.NormalizedPhrase = AvoidedTopicText.Normalize(rule.Phrase);
+            return await db.SaveChangesAsync(cancellationToken) > 0;
         }
         finally
         {
@@ -445,12 +461,36 @@ public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext>
         return changed;
     }
 
-    public async Task SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default)
+    public async Task<PredictionCorrection?> SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default,
+        ReaderPrediction? displayedPrediction = null, string? topicPhrase = null)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var article = await db.Articles.SingleOrDefaultAsync(x => x.Id == articleId, cancellationToken)
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var article = await db.Articles.Include(x => x.FeedSource).SingleOrDefaultAsync(x => x.Id == articleId, cancellationToken)
             ?? throw new KeyNotFoundException($"Article {articleId} was not found.");
         var previous = await db.Feedback.Where(x => x.ArticleId == articleId).ToListAsync(cancellationToken);
+        var previousVote = previous.OrderByDescending(x => x.CreatedAt).FirstOrDefault()?.Kind;
+        var prediction = displayedPrediction ?? new ReaderPrediction(article.AutomaticScore, article.AutomaticConfidence,
+            article.AutomaticScoreReason, article.ConfidenceReason);
+        var predictedBand = RelevanceBands.Classify(prediction.Score, prediction.Confidence);
+        var positive = (int)kind > 0;
+        PredictionCorrection? correction = null;
+        if (previousVote is null || ((int)previousVote.Value > 0) != positive)
+        {
+            await WithdrawCorrectionsAsync(db, articleId, cancellationToken);
+            if (predictedBand == (positive ? RelevanceBand.Filtered : RelevanceBand.High))
+            {
+                correction = new PredictionCorrection
+                {
+                    ArticleId = articleId, Title = article.Title, Link = article.Link, Summary = article.Summary,
+                    FeedName = article.FeedSource!.Name, PredictedBand = predictedBand.ToString(),
+                    AutomaticScore = prediction.Score, AutomaticConfidence = prediction.Confidence,
+                    AutomaticReason = prediction.Reason, ConfidenceReason = prediction.ConfidenceReason,
+                    PreviousVote = previousVote, Vote = kind, TopicPhrase = topicPhrase
+                };
+                db.PredictionCorrections.Add(correction);
+            }
+        }
         db.Feedback.RemoveRange(previous);
         article.Score = kind switch
         {
@@ -470,18 +510,46 @@ public sealed class SqliteFeedRepository(IDbContextFactory<PersonalRssDbContext>
         };
         db.Feedback.Add(new ArticleFeedback { ArticleId = articleId, Kind = kind });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return correction;
     }
 
     public async Task ClearFeedbackAsync(Guid articleId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var article = await db.Articles.SingleOrDefaultAsync(x => x.Id == articleId, cancellationToken)
             ?? throw new KeyNotFoundException($"Article {articleId} was not found.");
         var previous = await db.Feedback.Where(x => x.ArticleId == articleId).ToListAsync(cancellationToken);
         db.Feedback.RemoveRange(previous);
         article.Score = article.AutomaticScore;
         article.ScoreReason = article.AutomaticScoreReason;
+        await WithdrawCorrectionsAsync(db, articleId, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static Task<int> WithdrawCorrectionsAsync(PersonalRssDbContext db, Guid articleId, CancellationToken ct)
+    {
+        var withdrawnAt = DateTimeOffset.UtcNow;
+        return db.PredictionCorrections.Where(x => x.ArticleId == articleId && x.WithdrawnAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.WithdrawnAt, withdrawnAt), ct);
+    }
+
+    public async IAsyncEnumerable<PredictionCorrection> GetCorrectionsAsync(int? limit = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        IQueryable<PredictionCorrection> query = db.PredictionCorrections.AsNoTracking().OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id);
+        if (limit.HasValue) query = query.Take(Math.Clamp(limit.Value, 0, 1000));
+        await foreach (var correction in query.AsAsyncEnumerable().WithCancellation(cancellationToken))
+            yield return correction;
+    }
+
+    public async Task<bool> AnnotateCorrectionAsync(Guid id, string? category, string? note, CancellationToken cancellationToken = default)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await db.PredictionCorrections.Where(x => x.Id == id).ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.Category, category).SetProperty(x => x.Note, note), cancellationToken) == 1;
     }
 
     public async Task<IReadOnlyList<AvoidedTopicRule>> GetAvoidedTopicRulesAsync(CancellationToken cancellationToken = default)

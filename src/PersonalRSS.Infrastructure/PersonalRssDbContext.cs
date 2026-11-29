@@ -8,6 +8,7 @@ public sealed class PersonalRssDbContext(DbContextOptions<PersonalRssDbContext> 
     public DbSet<FeedSource> Feeds => Set<FeedSource>();
     public DbSet<Article> Articles => Set<Article>();
     public DbSet<ArticleFeedback> Feedback => Set<ArticleFeedback>();
+    public DbSet<PredictionCorrection> PredictionCorrections => Set<PredictionCorrection>();
     public DbSet<AvoidedTopicRule> AvoidedTopicRules => Set<AvoidedTopicRule>();
     public DbSet<PreferredTopicRule> PreferredTopicRules => Set<PreferredTopicRule>();
     public DbSet<LocalAiSettings> LocalAiSettings => Set<LocalAiSettings>();
@@ -36,6 +37,11 @@ public sealed class PersonalRssDbContext(DbContextOptions<PersonalRssDbContext> 
         {
             entity.HasKey(x => x.Id);
             entity.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<PredictionCorrection>(entity =>
+        {
+            entity.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(x => x.CreatedAt).HasConversion<long>();
         });
         modelBuilder.Entity<AvoidedTopicRule>(entity =>
         {

@@ -27,7 +27,10 @@ public interface IFeedRepository
     Task<IReadOnlyList<FeedbackExample>> GetFeedbackExamplesAsync(Guid? excludingArticleId = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<StoredArticleForScoring>> GetArticlesForRescoringAsync(CancellationToken cancellationToken = default);
     Task<int> UpdateAutomaticScoresAsync(IReadOnlyCollection<AutomaticScoreUpdate> updates, CancellationToken cancellationToken = default);
-    Task SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default);
+    Task<PredictionCorrection?> SetFeedbackAsync(Guid articleId, FeedbackKind kind, CancellationToken cancellationToken = default,
+        ReaderPrediction? displayedPrediction = null, string? topicPhrase = null);
+    IAsyncEnumerable<PredictionCorrection> GetCorrectionsAsync(int? limit = null, CancellationToken cancellationToken = default);
+    Task<bool> AnnotateCorrectionAsync(Guid id, string? category, string? note, CancellationToken cancellationToken = default);
     Task ClearFeedbackAsync(Guid articleId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<AvoidedTopicRule>> GetAvoidedTopicRulesAsync(CancellationToken cancellationToken = default);
     Task<AvoidedTopicRule> AddAvoidedTopicRuleAsync(string phrase, CancellationToken cancellationToken = default);
@@ -41,7 +44,8 @@ public interface IFeedRepository
     Task<LocalAiSettings> SaveLocalAiSettingsAsync(bool enabled, string endpoint, string model, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<LocalAiReviewCandidate>> GetLocalAiReviewCandidatesAsync(int limit, CancellationToken cancellationToken = default);
     Task ApplyLocalAiAssessmentAsync(LocalAiAssessment assessment, CancellationToken cancellationToken = default);
-    Task InitializeAsync(CancellationToken cancellationToken = default);
+    /// <returns>True when migrated topic rules require stored articles to be rescored.</returns>
+    Task<bool> InitializeAsync(CancellationToken cancellationToken = default);
 }
 
 public interface IFeedFetcher { Task<IReadOnlyList<ArticleCandidate>> FetchAsync(FeedSource source, CancellationToken cancellationToken = default); }

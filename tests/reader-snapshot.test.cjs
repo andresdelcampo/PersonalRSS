@@ -6,16 +6,18 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/PersonalRSS.Web/Program.cs'), 'utf8');
 const loadFunction = source.slice(source.indexOf('async function load(resetOrder='), source.indexOf('function visibleStateTargets'));
+const readerStartup = source.slice(source.indexOf('const readerReady=start()'), source.indexOf('</script>', source.indexOf('const readerReady=start()')));
 const selectFunctions = source.slice(source.indexOf('function selectAllFeeds('), source.indexOf('function showWelcome('));
-const refreshFunction = source.slice(source.indexOf('async function loadAndRefresh('), source.indexOf('renameForm.onsubmit'));
+const refreshFunction = source.slice(source.indexOf('let lastFeedRefresh='), source.indexOf('renameForm.onsubmit'));
 const bandFunction = source.slice(source.indexOf('async function setBand('), source.indexOf('function setDisplayOptions'));
 const topicBusyFunctions = source.slice(source.indexOf('function syncTopicControls('), source.indexOf('async function refreshAfterTopicRescore('));
 
 function reader(allFeeds) {
   const context = vm.createContext({
     allFeeds, feed: { id: 'feed' }, articles: [], requests: 0, renders: 0, counts: 0,
+    renderedArticleIds: [], bandSwitchInFlight: false,
     response: [{ id: 'unread' }],
-    fetch: async () => { context.requests++; return { json: async () => context.response }; },
+    fetch: async () => { context.requests++; return { ok: true, json: async () => context.response }; },
     refreshFeedState: async () => { context.counts++; },
     prepareDisplayOrder: () => {}, render: () => { context.renders++; }
   });
@@ -54,6 +56,50 @@ test('single-feed background reload still updates its articles', async () => {
   await page.load(false);
   assert.equal(page.requests, 1);
   assert.equal(page.renders, 1);
+});
+
+test('a sidebar refresh loads new posts into an empty reader after its initial load', async () => {
+  for (const allFeeds of [true, false]) {
+    const page = reader(allFeeds);
+    let finishStartup;
+    let onMessage;
+    const parent = {};
+    Object.assign(page, {
+      start: () => new Promise(resolve => { finishStartup = resolve; }),
+      embedded: true, parent, location: { origin: 'http://localhost' },
+      addEventListener: (type, listener) => { assert.equal(type, 'message'); onMessage = listener; }
+    });
+    vm.runInContext(readerStartup, page);
+    onMessage({ source: parent, origin: page.location.origin, data: { type: 'personalrss-feeds-refreshed' } });
+    assert.equal(page.requests, 0);
+    finishStartup();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(page.articles, page.response);
+    assert.equal(page.counts, 1);
+    assert.equal(page.renders, 1);
+  }
+});
+
+test('a sidebar refresh keeps visible cards and skips a pending update if cards appear', async () => {
+  const page = reader(true);
+  page.renderedArticleIds = ['already-visible'];
+  await page.refreshEmptyReader();
+  assert.equal(page.requests, 0);
+  assert.equal(page.counts, 0);
+
+  page.renderedArticleIds = [];
+  let finishRequest;
+  const requestStarted = new Promise(started => {
+    page.fetch = () => new Promise(resolve => { finishRequest = resolve; started(); });
+  });
+  const refresh = page.refreshEmptyReader();
+  await requestStarted;
+  page.articles = [{ id: 'already-visible' }];
+  page.renderedArticleIds = ['already-visible'];
+  finishRequest({ ok: true, json: async () => page.response });
+  await refresh;
+  assert.deepEqual(page.articles, [{ id: 'already-visible' }]);
+  assert.equal(page.renders, 0);
 });
 
 test('switching relevance refreshes the snapshot and resets the posts page to the top', async () => {
@@ -107,6 +153,36 @@ test('explicit feed refresh reloads an active All feeds page', async () => {
   vm.runInContext(refreshFunction, context);
   await context.loadAndRefresh(true, true);
   assert.equal(reloads, 1);
+});
+
+test('returning to a stale visible dashboard refreshes feeds and signals the reader once', async () => {
+  let now = 1000;
+  let refreshes = 0;
+  const messages = [];
+  const context = vm.createContext({
+    Date: { now: () => now }, document: { hidden: false }, refreshButton: {}, message: {},
+    location: { origin: 'http://localhost' },
+    getFeeds: async () => [{ unreadCount: 1 }], renderFeeds: () => {},
+    refreshFeeds: async () => { refreshes++; return [{ ok: true }]; },
+    frame: { hidden: false, contentWindow: { postMessage: (data, origin) => messages.push([data.type, origin]) } }
+  });
+  vm.runInContext(refreshFunction, context);
+  await context.loadAndRefresh();
+  now += 14 * 60 * 1000;
+  context.refreshOnReturn();
+  now += 60 * 1000;
+  context.document.hidden = true;
+  context.refreshOnReturn();
+  assert.equal(refreshes, 1);
+  context.document.hidden = false;
+  context.refreshOnReturn();
+  context.refreshOnReturn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(refreshes, 2);
+  assert.deepEqual(messages, [
+    ['personalrss-feeds-refreshed', 'http://localhost'],
+    ['personalrss-feeds-refreshed', 'http://localhost']
+  ]);
 });
 
 test('topic recalculation clearly disables and restores both topic editors', () => {

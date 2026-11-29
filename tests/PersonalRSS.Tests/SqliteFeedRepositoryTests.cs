@@ -8,6 +8,68 @@ namespace PersonalRSS.Tests;
 public sealed class SqliteFeedRepositoryTests
 {
     [Fact]
+    public async Task Corrections_keep_the_prediction_seen_by_the_reader_and_survive_undo_and_revote()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<PersonalRssDbContext>().UseSqlite(connection).Options;
+        var repository = new SqliteFeedRepository(new TestContextFactory(options));
+        await repository.InitializeAsync();
+        var feed = new FeedSource { Name = "Test", Slug = "test", Url = "https://example.test/rss" };
+        await repository.AddFeedAsync(feed);
+        var article = Article(feed.Id, "Hands off the Amiga", DateTimeOffset.UtcNow);
+        article.AutomaticScore = .8;
+        article.AutomaticConfidence = .9;
+        await repository.UpsertArticlesAsync([article]);
+
+        var displayed = new ReaderPrediction(0, 1, "Matched your avoided topic.", "Exact match.");
+        var missed = await repository.SetFeedbackAsync(article.Id, FeedbackKind.Interested, displayedPrediction: displayed);
+        Assert.NotNull(missed);
+        Assert.Equal("Filtered", missed.PredictedBand);
+        Assert.Equal(displayed.Reason, missed.AutomaticReason);
+        Assert.True(await repository.AnnotateCorrectionAsync(missed.Id, "Topic rule too broad", "Amiga preservation"));
+        Assert.Null(await repository.SetFeedbackAsync(article.Id, FeedbackKind.VeryInterested, displayedPrediction: displayed));
+        await repository.ClearFeedbackAsync(article.Id);
+        var unwanted = await repository.SetFeedbackAsync(article.Id, FeedbackKind.NotInterested);
+        Assert.Equal("High", unwanted?.PredictedBand);
+        Assert.Null(await repository.SetFeedbackAsync(article.Id, FeedbackKind.Interested));
+        await repository.ClearFeedbackAsync(article.Id);
+        Assert.Null(await repository.SetFeedbackAsync(article.Id, FeedbackKind.NotInterested,
+            displayedPrediction: new ReaderPrediction(.8, .2, "Too little evidence.", null)));
+
+        var history = new List<PredictionCorrection>();
+        await foreach (var item in repository.GetCorrectionsAsync()) history.Add(item);
+        Assert.Equal(2, history.Count);
+        Assert.All(history, item => Assert.NotNull(item.WithdrawnAt));
+        Assert.Equal("Amiga preservation", history.Single(item => item.Id == missed.Id).Note);
+        Assert.Single(await repository.GetFeedbackExamplesAsync());
+    }
+
+    [Fact]
+    public async Task Legacy_percent_off_rules_require_the_percent_sign_after_initialization()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<PersonalRssDbContext>().UseSqlite(connection).Options;
+        var repository = new SqliteFeedRepository(new TestContextFactory(options));
+        await repository.InitializeAsync();
+        await using (var db = new PersonalRssDbContext(options))
+        {
+            db.AvoidedTopicRules.Add(new AvoidedTopicRule { Phrase = "% off", NormalizedPhrase = "off" });
+            db.PreferredTopicRules.Add(new PreferredTopicRule { Phrase = "100% retro", NormalizedPhrase = "100 retro" });
+            await db.SaveChangesAsync();
+        }
+        Assert.True(await repository.InitializeAsync());
+        Assert.False(await repository.InitializeAsync());
+        var rule = Assert.Single(await repository.GetAvoidedTopicRulesAsync());
+        var story = new ArticleCandidate("1", "Hands off the Amiga", "", null, null, DateTimeOffset.UtcNow);
+        Assert.False(AvoidedTopicText.Matches(story, rule));
+        Assert.True(AvoidedTopicText.Matches(story with { Title = "Take 20% off an Amiga" }, rule));
+        Assert.True(AvoidedTopicText.Matches(story with { Title = "100% retro" }, Assert.Single(await repository.GetPreferredTopicRulesAsync())));
+        Assert.Equal(rule.Id, (await repository.AddAvoidedTopicRuleAsync("% off")).Id);
+    }
+
+    [Fact]
     public async Task Feed_quality_counts_all_read_states_uses_current_bands_and_includes_empty_feeds()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
