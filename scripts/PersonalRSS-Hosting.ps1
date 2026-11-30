@@ -1,7 +1,12 @@
 # Shared by the launcher, supervisor, deployment script and local settings API.
 function Initialize-PRssHosting([string]$WebRoot, [int]$Port = 5187) {
     $script:PRssWebRoot = [IO.Path]::GetFullPath($WebRoot)
-    $script:PRssExecutable = Join-Path $script:PRssWebRoot 'bin\Release\net8.0\PersonalRSS.Web.exe'
+    $script:PRssExecutable = Join-Path $script:PRssWebRoot 'bin\PersonalRSS\PersonalRSS.Web.exe'
+    # Existing checkouts can deploy in place so their running instance and rollback are still recognized.
+    $legacyExecutable = Join-Path $script:PRssWebRoot 'bin\Release\net8.0\PersonalRSS.Web.exe'
+    if (-not [IO.File]::Exists($script:PRssExecutable) -and [IO.File]::Exists($legacyExecutable)) {
+        $script:PRssExecutable = $legacyExecutable
+    }
     $script:PRssBaseUri = "http://127.0.0.1:$Port"
     $script:PRssHostingDirectory = Join-Path $script:PRssWebRoot 'data\hosting'
     $script:PRssSettingsPath = Join-Path $script:PRssHostingDirectory 'settings.json'

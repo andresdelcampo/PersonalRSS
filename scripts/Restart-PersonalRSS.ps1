@@ -14,8 +14,6 @@ if ($PSVersionTable.PSVersion.Major -lt 5) {
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $webRoot = Join-Path $repositoryRoot 'src\PersonalRSS.Web'
 $projectPath = Join-Path $webRoot 'PersonalRSS.Web.csproj'
-$releaseDirectory = Join-Path $webRoot 'bin\Release\net8.0'
-$executablePath = Join-Path $releaseDirectory 'PersonalRSS.Web.exe'
 $baseUri = "http://127.0.0.1:$Port"
 $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $stagingDirectory = Join-Path $temporaryRoot "personalrss-publish-$([Guid]::NewGuid().ToString('N'))"
@@ -29,6 +27,8 @@ $stoppedExistingInstance = $false
 $managedHosting = $false
 . (Join-Path $PSScriptRoot 'PersonalRSS-Hosting.ps1')
 Initialize-PRssHosting $webRoot $Port
+$executablePath = $script:PRssExecutable
+$releaseDirectory = Split-Path -Parent $executablePath
 
 function Start-Replacement {
     if ($managedHosting) {

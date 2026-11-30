@@ -55,7 +55,11 @@ When enabled, Local AI automatically reviews unread, unrated posts one at a time
 
 ## Quick start
 
-Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+On Windows x64, extract the release ZIP to a writable folder and run `Start-PersonalRSS.cmd`. The ZIP bundles the .NET runtime. See the [Windows ZIP guide](docs/windows-zip.md) for data backups, updates, and removal.
+
+### Run from source
+
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 dotnet restore
@@ -86,7 +90,7 @@ OPML imports preserve feed titles, accept nested folder exports, and are safe to
 
 ## Keep PersonalRSS available on Windows
 
-Double-click `Start-PersonalRSS.cmd` to start the published app and open the website. It reuses a running instance and does not rebuild the project. Deploy once first if there is no published build.
+Double-click `Start-PersonalRSS.cmd` to start the published app and open the website. It reuses a running instance. From a source checkout, deploy once before using this launcher.
 
 Under **Manage → Startup**, choose **Start when I sign in** and **Restart automatically if it exits**, then save. These controls configure a Windows scheduled task for your own account, without an administrator account or stored password. The task runs only while you are signed in, has no execution time limit, and can also start on demand when sign-in startup is off. A hidden supervisor restarts an exited app after five seconds when recovery is enabled. Turning recovery off leaves the current app running, but prevents subsequent automatic restarts. This does not wake a sleeping computer or run before sign-in.
 
@@ -98,11 +102,12 @@ For initial setup from PowerShell:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Startup-PersonalRSS.ps1 -Action Configure -StartAtSignIn true -RestartOnFailure true
 ```
 
-## Replace the live Windows instance
+## Deploy from a Windows source checkout
 
 Double-click `Deploy-PersonalRSS.cmd`, or run the checked-in deployment script from a normal Windows PowerShell session with outbound network access:
 
 ```powershell
+dotnet restore
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Restart-PersonalRSS.ps1
 ```
 
@@ -116,7 +121,17 @@ Do not launch the live instance from a restricted or sandboxed process. Such an 
 docker compose up --build
 ```
 
-Open <http://localhost:8080>. A named volume persists the database.
+Open <http://localhost:8080>. A named volume persists the database and Compose binds the port to loopback. PersonalRSS has no authentication. If you change the port binding, keep it on a trusted private network.
+
+## Build the Windows release ZIP
+
+From the revision you want to ship, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/New-PersonalRSSRelease.ps1 -Version 1.0.0
+```
+
+The script writes a Windows x64 ZIP and its SHA-256 checksum to `artifacts/`. Extract the ZIP into a fresh folder and smoke-test the bundled launcher before attaching both files to a GitHub release. The package pins the .NET runtime patch in the build script. Update that pin when rebuilding for a newer .NET security patch.
 
 ## Under the hood
 
@@ -169,6 +184,10 @@ Dependency direction: `Web -> Infrastructure -> Application -> Core`.
 - The required learner remains lightweight and lexical. Optional LM Studio review adds a guarded semantic second opinion without becoming a runtime dependency.
 - `EnsureCreated` simplifies first run. Add EF Core migrations before evolving important databases.
 
+
+## License
+
+PersonalRSS is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). The license permits noncommercial use, modification, and redistribution under its terms.
 
 ## More projects
 

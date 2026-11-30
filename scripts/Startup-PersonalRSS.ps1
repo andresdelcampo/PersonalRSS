@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Status', 'Configure', 'Start', 'Pause')][string]$Action = 'Start',
+    [ValidateSet('Status', 'Configure', 'Start', 'Pause', 'Stop', 'Remove')][string]$Action = 'Start',
     [string]$WebRoot,
     [ValidateRange(1, 65535)][int]$Port = 5187,
     [ValidateSet('true', 'false')][string]$StartAtSignIn = 'true',
@@ -13,7 +13,7 @@ if ([string]::IsNullOrWhiteSpace($WebRoot)) { $WebRoot = Join-Path $PSScriptRoot
 Initialize-PRssHosting $WebRoot $Port
 
 function Register-PRssHosting([bool]$AtSignIn, [bool]$Recovery) {
-    if (-not [IO.File]::Exists($script:PRssExecutable)) { throw 'Deploy PersonalRSS first using Deploy-PersonalRSS.cmd, then start it again.' }
+    if (-not [IO.File]::Exists($script:PRssExecutable)) { throw "PersonalRSS executable missing at $script:PRssExecutable. Extract the full Windows ZIP, or deploy first if running from source." }
     $existing = Get-PRssTask
     Assert-PRssTask $existing
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -68,7 +68,7 @@ switch ($Action) {
         if ($OpenBrowser) { Start-Process $script:PRssBaseUri }
         Write-Output "PersonalRSS is ready at $script:PRssBaseUri."
     }
-    'Pause' {
+    { $_ -in @('Pause', 'Stop', 'Remove') } {
         $task = Get-PRssTask
         Assert-PRssTask $task
         if ($null -ne $task -and $task.State -eq 'Running') {
@@ -90,6 +90,19 @@ switch ($Action) {
                 if ($paused) { $mutex.ReleaseMutex() }
                 $mutex.Dispose()
             }
+        }
+        if ($Action -ne 'Pause') {
+            $process = Get-PRssListener
+            if ($null -ne $process) {
+                try {
+                    if (-not $process.HasExited) { $process.Kill() }
+                    if (-not $process.WaitForExit(15000)) { throw 'PersonalRSS did not stop within 15 seconds.' }
+                }
+                finally { $process.Dispose() }
+            }
+        }
+        if ($Action -eq 'Remove' -and $null -ne $task) {
+            Unregister-ScheduledTask -TaskName $script:PRssTaskName -TaskPath '\' -Confirm:$false
         }
     }
 }

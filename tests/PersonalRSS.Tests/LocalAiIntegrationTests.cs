@@ -125,7 +125,12 @@ public sealed class LocalAiIntegrationTests
             var options = new DbContextOptionsBuilder<PersonalRssDbContext>().UseSqlite($"Data Source={databasePath}").Options;
             var repository = new SqliteFeedRepository(new TestContextFactory(options));
             await repository.InitializeAsync();
-            var feed = new FeedSource { Name = "Example source", Slug = "example", Url = "https://example.test/feed" };
+            // The calibration split uses the feed ID, so use a stable fixture with held-out votes.
+            var feed = new FeedSource
+            {
+                Id = Guid.Parse("11111111-2222-3333-4444-555555555555"),
+                Name = "Example source", Slug = "example", Url = "https://example.test/feed"
+            };
             await repository.AddFeedAsync(feed);
             var kinds = new[]
             {

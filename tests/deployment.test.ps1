@@ -2,7 +2,9 @@
 # Execute the actual deployment script with simulated HTTP, processes, and files.
 $ErrorActionPreference = 'Stop'
 $deploymentScript = Join-Path $PSScriptRoot '..\scripts\Restart-PersonalRSS.ps1'
-$expectedExecutable = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src\PersonalRSS.Web\bin\Release\net8.0\PersonalRSS.Web.exe'))
+. (Join-Path $PSScriptRoot '..\scripts\PersonalRSS-Hosting.ps1')
+Initialize-PRssHosting (Join-Path $PSScriptRoot '..\src\PersonalRSS.Web')
+$expectedExecutable = $script:PRssExecutable
 
 function Assert-That($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -70,16 +72,16 @@ function Get-Date {
     $global:personalRssDeploymentTestState.Clock
 }
 function Start-Sleep {}
+function New-ScheduledTaskAction {
+    param($Execute, $Argument, $WorkingDirectory)
+    [pscustomobject]@{ Execute = $Execute; Arguments = $Argument; WorkingDirectory = $WorkingDirectory }
+}
 function Get-ScheduledTask {
     if (-not $global:personalRssDeploymentTestState.Managed) { return $null }
     [pscustomobject]@{
         TaskName = $script:PRssTaskName; TaskPath = '\'; State = if ($global:personalRssDeploymentTestState.TaskRunning) { 'Running' } else { 'Ready' }
         Principal = [pscustomobject]@{ UserId = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
-        Actions = @([pscustomobject]@{
-            Execute = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
-            WorkingDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src\PersonalRSS.Web'))
-            Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\scripts\Watch-PersonalRSS.ps1')))`" -WebRoot `"$([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src\PersonalRSS.Web')))`" -Port 5187"
-        })
+        Actions = @(New-PRssTaskAction)
     }
 }
 function Start-ScheduledTask { $global:personalRssDeploymentTestState.TaskRunning = $true; Start-Process | Out-Null }

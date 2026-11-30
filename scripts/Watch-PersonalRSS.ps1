@@ -35,7 +35,7 @@ try {
     while ($null -eq $launcher -or -not $launcher.HasExited) {
         $process = Get-PRssListener
         if ($null -eq $process) {
-            if (-not [IO.File]::Exists($script:PRssExecutable)) { throw 'Published PersonalRSS executable is missing. Deploy PersonalRSS again.' }
+            if (-not [IO.File]::Exists($script:PRssExecutable)) { throw "Published PersonalRSS executable missing at $script:PRssExecutable." }
             # Keep the last five launches rather than letting crash logs grow forever.
             Get-ChildItem -LiteralPath $script:PRssHostingDirectory -Filter 'app-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 8 | Remove-Item -Force
             $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
